@@ -18,7 +18,7 @@ after the snapshot.
 
 ## How it works
 
-For every eligible game the program builds 23 features from its record:
+For every eligible game the program builds 30 features from its record:
 robust Theil–Sen and OLS growth slopes of the daily visits, recent-window
 momentum and acceleration, up-day share and coefficient of variation
 (stability), the biggest day's share of the window (spike penalty),
@@ -26,7 +26,11 @@ favorites share and average session length (staying power, including
 slope interactions), the remaining distance to 100,000 visits, flat-pace
 and growth-pace feasibility projections, the game's age, and the
 snapshot-wide platform drift measured on established games
-(≥ 25,000 visits).
+(≥ 25,000 visits). It also uses the trend over each game's active
+window only (so a new launch's leading zero days do not dilute it), the
+two biggest days' combined share, the freshest three-day rate against
+the rate the game needs, and each game's percentile rank of growth
+slope and growth feasibility within its own snapshot.
 
 Two models fitted on the competition's twelve public practice snapshots
 score each game:
@@ -57,8 +61,24 @@ program once per test case:
 python3 main.py        # reads /input/<id>.in, writes /output/<id>.out
 ```
 
-Runs are deterministic: the same snapshot always produces byte-identical
-output, well inside the 2-second per-case cap.
+(The harness's local driver passes the same locations as the
+`MAKEFUN_INPUT_DIR` / `MAKEFUN_OUTPUT_DIR` environment variables, which
+the program honours.) Runs are deterministic: the same snapshot always
+produces byte-identical output, at roughly 0.02 seconds per case —
+well inside the 2-second per-case cap.
+
+## Development results
+
+Graded with the kit's official local grader on the 13 public examples:
+
+- **Dev grade: 92 of 100 points, 12 of 13 examples passed** (the
+  sponsor example and 11 of the 12 practice snapshots; the one miss is
+  a quiet week scored 0.195 against its 0.4 bar).
+- Leave-one-snapshot-out cross-validation over the 12 practice
+  snapshots: **mean score 0.667, 11 of 12 passed** — every practice
+  week was also scored by a model that never trained on it, so the
+  fitted model's expected hidden-test performance sits near that
+  figure rather than near the full-fit numbers.
 
 ## License
 
