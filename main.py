@@ -319,7 +319,10 @@ def rank_snapshot(games):
 
 
 def main():
-    in_dir, out_dir = "/input", "/output"
+    # The harness mounts the case at /input and /output; its local
+    # process driver passes the same locations as environment variables.
+    in_dir = os.environ.get("MAKEFUN_INPUT_DIR", "/input")
+    out_dir = os.environ.get("MAKEFUN_OUTPUT_DIR", "/output")
     if not os.path.isdir(in_dir):
         in_dir, out_dir = "input", "output"
     os.makedirs(out_dir, exist_ok=True)
