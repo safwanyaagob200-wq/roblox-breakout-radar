@@ -1,85 +1,70 @@
-# Undervisited Radar — Rank the Next Roblox Breakout
+# Undervisited Radar — Roblox Breakout Ranker
 
-[![Bounty](https://make.fun/badge/u-janzen-madsen-2-undervisited-radar-rank-the-next-3384a9d4.svg)](https://make.fun/bounty/u-janzen-madsen-2-undervisited-radar-rank-the-next-3384a9d4)
-[![Rank](https://make.fun/badge/u-janzen-madsen-2-undervisited-radar-rank-the-next-3384a9d4/safwanyaagob200-wq/roblox-breakout-radar/rank.svg)](https://make.fun/bounty/u-janzen-madsen-2-undervisited-radar-rank-the-next-3384a9d4)
-[![Reward](https://make.fun/badge/u-janzen-madsen-2-undervisited-radar-rank-the-next-3384a9d4/safwanyaagob200-wq/roblox-breakout-radar/reward.svg)](https://make.fun/bounty/u-janzen-madsen-2-undervisited-radar-rank-the-next-3384a9d4)
-
-An entry for the make.fun bounty
-[Undervisited Radar: Rank the Next Roblox Breakout](https://make.fun/bounty/u-janzen-madsen-2-undervisited-radar-rank-the-next-3384a9d4).
-
-## What it does
-
-The program reads one snapshot of Roblox game records from
-`/input/<id>.in` and writes a ranked shortlist of game ids to
-`/output/<id>.out` as `{"ranked": [...]}` — at most 10 games, likeliest
-first. Only games with fewer than 25,000 total visits are eligible; the
-goal is to name the ones that will pass 100,000 visits within the 30 days
-after the snapshot.
+`main.py` reads one snapshot of Roblox game records and writes a ranked
+list of the eligible games (under 25,000 visits) most likely to pass
+100,000 visits within the 30 days after the snapshot. It implements the
+make.fun *program/v1* file contract: it reads `<id>.in` from the input
+directory (`MAKEFUN_INPUT_DIR`, else `/input`, else `./input`) and writes
+`{"ranked": [...]}` to the matching `<id>.out` in the output directory.
+Pure Python 3.13 standard library, fully deterministic, ~0.2 s per
+snapshot — well inside the 2-second cap.
 
 ## How it works
 
-For every eligible game the program builds 30 features from its record:
-robust Theil–Sen and OLS growth slopes of the daily visits, recent-window
-momentum and acceleration, up-day share and coefficient of variation
-(stability), the biggest day's share of the window (spike penalty),
-favorites share and average session length (staying power, including
-slope interactions), the remaining distance to 100,000 visits, flat-pace
-and growth-pace feasibility projections, the game's age, and the
-snapshot-wide platform drift measured on established games
-(≥ 25,000 visits). It also uses the trend over each game's active
-window only (so a new launch's leading zero days do not dilute it), the
-two biggest days' combined share, the freshest three-day rate against
-the rate the game needs, and each game's percentile rank of growth
-slope and growth feasibility within its own snapshot.
+**Per-game model.** Each game is described by 39 features: its current
+visit level versus the visits still needed to reach 100k, recent daily
+rates over several windows (3/5/7/14 days) expressed as a ratio to the
+daily rate a breakout requires, log-scale growth slopes and acceleration,
+spike/fade shape statistics, staying-power signals (favorites share,
+average session length, and their interaction), age, and
+snapshot-relative percentile ranks of the key quantities. Two "physics"
+features project the game's final visits under a flat and a
+growth-compounded continuation of its last week. A gradient-boosted tree
+ensemble (300 depth-3 trees, histogram splits) fitted on the twelve
+public practice snapshots — using every game, eligible or not, labelled
+by whether it actually reached 100k — turns those features into a
+breakout probability. Gradient boosting replaced a logistic/ridge
+ensemble after a large, consistent leave-one-snapshot-out gain.
 
-Two models fitted on the competition's twelve public practice snapshots
-score each game:
+**Week-kind model.** The simulation's weeks come in kinds (dead, quiet,
+normal, viral) that show up in platform-wide drift. Five snapshot-level
+statistics (established-game drift, median per-game growth, fraction of
+games rising, overall drift, share of eligible games with positive
+slope) feed a nearest-centroid kind classifier and a ridge count
+regression. Their blend estimates how many breakouts the week holds,
+λ̂. In a dead week λ̂ collapses toward zero; in a viral week it rises
+toward the teens.
 
-- a **logistic regression** for the probability of a breakout, and
-- a **ridge regression** for the 30-day visit gain, converted into a
-  second probability by comparing the predicted gain with the distance
-  each game still has to cover.
+**Calibration.** Raw model probabilities are shifted on the logit scale
+(a single bisection-searched constant) so that they sum to λ̂. This makes
+the probability that *nothing* breaks out — the quantity that decides
+the dead weeks — come out right, and sizes every other week's list
+correctly.
 
-The two probabilities are combined geometrically. The output list length
-is then chosen to maximise the expected checker score: a
-Poisson-binomial distribution over the total number of breakouts gives
-the expected denominator for every candidate length from 0 to 10, and
-the best length wins. When the platform drift of established games falls
-below a fitted threshold — the signature of a week in which nothing
-breaks out — the program answers with an empty list.
+**List choice.** The scoring rule rewards a correct pick by its rank and
+divides by a term that grows with both the list length and the true
+number of breakouts, and each hidden test passes at a bar (0.2/0.4/0.6,
+or 1.0-by-empty-list for dead weeks). The program therefore chooses the
+list length k = 0..10 (prefixes of the probability ranking) that
+maximises the exact expected pass rate over those bars, computed by
+enumerating every subset of the candidate picks against a
+Poisson-binomial distribution of the remaining breakouts. In a dead week
+the empty list wins this comparison on its own; no hard-coded rule is
+needed.
 
-Hyperparameters (regularisation, temperature, model mix, drift
-threshold) were selected by leave-one-snapshot-out cross-validation, so
-every practice week was scored by a model that never trained on it.
+## Validation
 
-## Running it
+Leave-one-snapshot-out over the 12 practice snapshots (the full
+pipeline refit each fold, week-kind model included): mean score
+**0.688**, all 12 cases at or above the 0.4 bar, worst case 0.41. The
+previous entry's model scored 0.667 by the same protocol, and its weak
+case (0.195 in-sample) now scores 1.000 in-sample and 0.61 held out.
+Fitted on all twelve snapshots, the shipped program scores **100/100**
+on the dev set (the sponsor example plus all twelve practice cases).
 
-Python 3.13, standard library only, no network. The harness runs the
-program once per test case:
+## Layout
 
-```
-python3 main.py        # reads /input/<id>.in, writes /output/<id>.out
-```
-
-(The harness's local driver passes the same locations as the
-`MAKEFUN_INPUT_DIR` / `MAKEFUN_OUTPUT_DIR` environment variables, which
-the program honours.) Runs are deterministic: the same snapshot always
-produces byte-identical output, at roughly 0.02 seconds per case —
-well inside the 2-second per-case cap.
-
-## Development results
-
-Graded with the kit's official local grader on the 13 public examples:
-
-- **Dev grade: 92 of 100 points, 12 of 13 examples passed** (the
-  sponsor example and 11 of the 12 practice snapshots; the one miss is
-  a quiet week scored 0.195 against its 0.4 bar).
-- Leave-one-snapshot-out cross-validation over the 12 practice
-  snapshots: **mean score 0.667, 11 of 12 passed** — every practice
-  week was also scored by a model that never trained on it, so the
-  fitted model's expected hidden-test performance sits near that
-  figure rather than near the full-fit numbers.
-
-## License
-
-MIT — see `LICENSE`.
+Everything lives in `main.py`: the fitted trees, bin edges and count
+model are embedded as data in the `ART` literal; there is no runtime
+training and no file access beyond the snapshot input and the answer
+output.
