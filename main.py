@@ -40,18 +40,23 @@ def _pct_rank(vals, v):
 
 
 def platform_features(games):
-    ndays = max(len(g['daily_visits']) for g in games)
+    if not games:
+        # Empty snapshot: neutral platform stats; ranking returns [] later.
+        return {'plat_drift': 0.0, 'plat_med_ratio': 1.0,
+                'plat_frac_up': 0.5, 'plat_drift_est': 0.0,
+                'plat_total_last': 0}
+    # Fetch each game's history once; a missing history reads as [].
+    dvs = [g.get('daily_visits') or [] for g in games]
+    ndays = max(len(dv) for dv in dvs)
     totals = []
     for d in range(ndays):
-        totals.append(sum(g['daily_visits'][d] for g in games
-                          if d < len(g['daily_visits'])))
+        totals.append(sum(dv[d] for dv in dvs if d < len(dv)))
     lt = [math.log1p(t) for t in totals]
     drift = _slope(lt)
     ratios = []
     up = 0
     tot = 0
-    for g in games:
-        dv = g['daily_visits']
+    for dv in dvs:
         if len(dv) >= 14:
             a = _mean(dv[-7:])
             b = _mean(dv[-14:-7])
@@ -64,11 +69,10 @@ def platform_features(games):
     ratios.sort()
     med_ratio = ratios[len(ratios) // 2] if ratios else 1.0
     frac_up = up / tot if tot else 0.5
-    est = [g for g in games if g['visits'] >= 25000]
+    est = [dv for g, dv in zip(games, dvs) if g.get('visits', 0) >= 25000]
     etot = []
     for d in range(ndays):
-        etot.append(sum(g['daily_visits'][d] for g in est
-                        if d < len(g['daily_visits'])))
+        etot.append(sum(dv[d] for dv in est if d < len(dv)))
     drift_est = _slope([math.log1p(t) for t in etot]) if est else drift
     return {'plat_drift': drift, 'plat_med_ratio': med_ratio,
             'plat_frac_up': frac_up, 'plat_drift_est': drift_est,
@@ -76,9 +80,11 @@ def platform_features(games):
 
 
 def game_features(g, plat, ctx):
-    dv = [float(x) for x in g['daily_visits']]
+    dv = [float(x) for x in g.get('daily_visits') or []]
+    if not dv:
+        dv = [0.0]  # no history recorded: treat as a single flat day
     n = len(dv)
-    visits = g['visits']
+    visits = g.get('visits', 0)
     need = max(100000 - visits, 1)
     req_daily = need / 30.0
     last = dv[-1]
@@ -100,7 +106,10 @@ def game_features(g, plat, ctx):
     active_days = n - zeros
     var = _mean([(x - mall) ** 2 for x in dv]) if dv else 0.0
     cv = math.sqrt(var) / mall if mall > 0 else 0.0
-    fav_ratio = g['favorites'] / visits if visits > 0 else 0.0
+    favorites = g.get('favorites', 0)
+    session = g.get('avg_session_min', 0.0)
+    age_days = g.get('days_since_release', 0)
+    fav_ratio = favorites / visits if visits > 0 else 0.0
     f = {}
     f['log_visits'] = math.log1p(visits)
     f['log_need'] = math.log(need)
@@ -121,11 +130,11 @@ def game_features(g, plat, ctx):
     f['cv'] = cv
     f['active_share'] = active_days / n if n else 0.0
     f['fav_ratio'] = fav_ratio
-    f['log_fav'] = math.log1p(g['favorites'])
-    f['session'] = g['avg_session_min']
-    f['fav_x_sess'] = fav_ratio * g['avg_session_min']
-    f['log_age'] = math.log1p(g['days_since_release'])
-    f['young'] = 1.0 if g['days_since_release'] <= 14 else 0.0
+    f['log_fav'] = math.log1p(favorites)
+    f['session'] = session
+    f['fav_x_sess'] = fav_ratio * session
+    f['log_age'] = math.log1p(age_days)
+    f['young'] = 1.0 if age_days <= 14 else 0.0
     f['plat_drift'] = plat['plat_drift']
     f['plat_drift_est'] = plat['plat_drift_est']
     f['slope7_rel'] = slope_7 - plat['plat_drift_est']
@@ -146,7 +155,7 @@ def game_features(g, plat, ctx):
     f['margin_flat'] = math.log(max(proj_flat, 1.0) / 100000.0)
     f['margin_grow'] = math.log(max(proj_grow, 1.0) / 100000.0)
     f['slope7_x_fav'] = slope_7 * fav_ratio * 10.0
-    f['rate3_x_sess'] = f['rate3_req'] * g['avg_session_min'] / 10.0
+    f['rate3_x_sess'] = f['rate3_req'] * session / 10.0
     return f
 
 
@@ -161,20 +170,24 @@ FEATURE_NAMES = ['log_visits', 'log_need', 'log_last', 'log_m3', 'log_m7',
                  'margin_flat', 'margin_grow', 'slope7_x_fav',
                  'rate3_x_sess']
 
+# Hoisted once: snapshot_rows looks this index up for every row otherwise.
+SLOPE7_IDX = FEATURE_NAMES.index('slope_7')
+
 
 def snapshot_rows(snap):
-    games = snap['games']
+    games = snap.get('games') or []
     plat = platform_features(games)
-    el = [g for g in games if g['visits'] < 25000]
+    el = [g for g in games if g.get('visits', 0) < 25000]
     raw = []
     for g in el:
-        dv = [float(x) for x in g['daily_visits']]
-        need = max(100000 - g['visits'], 1)
+        dv = [float(x) for x in g.get('daily_visits') or []]
+        visits = g.get('visits', 0)
+        need = max(100000 - visits, 1)
         raw.append({
             'rate3': math.log((_mean(dv[-3:]) + 1.0) / (need / 30.0 + 1.0)),
             'slope7': _slope([math.log1p(x) for x in dv[-7:]]),
             'm3': _mean(dv[-3:]),
-            'favr': g['favorites'] / g['visits'] if g['visits'] > 0 else 0.0})
+            'favr': g.get('favorites', 0) / visits if visits > 0 else 0.0})
     ctx = {'rate3': sorted(r['rate3'] for r in raw),
            'slope7': sorted(r['slope7'] for r in raw),
            'm3': sorted(r['m3'] for r in raw),
@@ -184,7 +197,7 @@ def snapshot_rows(snap):
         f = game_features(g, plat, ctx)
         rows.append((g['id'], [f[k] for k in FEATURE_NAMES]))
     # week-level features for the count model
-    slopes = [r[1][FEATURE_NAMES.index('slope_7')] for r in rows]
+    slopes = [r[1][SLOPE7_IDX] for r in rows]
     fpos = (sum(1 for s in slopes if s > 0.05) / len(slopes)) if slopes else 0.0
     weekx = [math.log(plat['plat_med_ratio']), plat['plat_frac_up'],
              plat['plat_drift_est'], plat['plat_drift'], fpos]

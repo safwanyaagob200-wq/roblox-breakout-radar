@@ -9,6 +9,14 @@ directory (`MAKEFUN_INPUT_DIR`, else `/input`, else `./input`) and writes
 Pure Python 3.13 standard library, fully deterministic, ~0.2 s per
 snapshot — well inside the 2-second cap.
 
+**Revision v2.1.** The feature code was hardened against malformed or
+partial snapshots: a snapshot with no games, a game with an empty or
+missing `daily_visits` history, and records missing optional fields
+(`favorites`, `avg_session_min`, `days_since_release`) no longer raise —
+they fall back to neutral defaults, and a snapshot with no eligible
+games yields the empty list. Model parameters and ranking behaviour on
+well-formed snapshots are unchanged.
+
 ## How it works
 
 **Per-game model.** Each game is described by 39 features: its current
@@ -61,6 +69,9 @@ previous entry's model scored 0.667 by the same protocol, and its weak
 case (0.195 in-sample) now scores 1.000 in-sample and 0.61 held out.
 Fitted on all twelve snapshots, the shipped program scores **100/100**
 on the dev set (the sponsor example plus all twelve practice cases).
+Re-verified after the v2.1 revision: grade-local still **100/100**
+(13/13 cases), deterministic across repeated runs, with the
+leave-one-snapshot-out mean unchanged at **0.688**.
 
 ## Layout
 
